@@ -14,6 +14,7 @@ This guide walks you through deploying n8n (that powerful workflow automation pl
 - [Updates & Maintenance](#keeping-n8n-updated-dont-be-that-person-running-year-old-software)
 - [Cost Estimates](#cost-estimates-yes-it-really-can-be-that-cheap)
 - [Troubleshooting](#troubleshooting)
+- [Alternative: Deploy on Floo](#alternative-deploy-on-floo)
 
 ## Overview ##
 
@@ -1062,6 +1063,49 @@ terraform apply
 Huge thanks to [@alliecatowo](https://github.com/alliecatowo) for this valuable addition!
 
 For more details and usage instructions, please see the `terraform/` directory in this repository.
+
+---
+
+## Alternative: Deploy on Floo ##
+
+The same n8n stack can run on [Floo](https://getfloo.com) instead of Google Cloud Run. Floo is a platform agents use to build and run production web apps: hosting, managed Postgres, auth, scheduled jobs and storage, managed through its MCP server and API. Where the Cloud Run path provisions Cloud Run, Cloud SQL and Secret Manager with `gcloud` or Terraform, the Floo path creates one Floo app and one Floo Postgres database and sets the same n8n environment variables as Floo secrets.
+
+This reuses the files already in this repo: the root `Dockerfile` and `startup.sh`. The startup script already maps the platform-assigned `PORT` to `N8N_PORT`, so no image change is needed.
+
+### How it differs from Cloud Run ###
+
+| Part | Google Cloud Run (above) | Floo |
+|---|---|---|
+| App hosting | Cloud Run service | Floo app, built from the root `Dockerfile` |
+| Database | Cloud SQL, reached through the `/cloudsql/...` socket | Floo Postgres, reached over TCP by hostname |
+| Secrets | Secret Manager | Floo env vars / secrets on the app |
+| Deploy and logs | `gcloud` / Terraform | Your agent, through the Floo MCP server (`https://api.getfloo.com/mcp`) or the Floo API |
+
+Because Floo Postgres is a normal TCP endpoint, `DB_POSTGRESDB_HOST` is a hostname, not the `/cloudsql/$SQL_CONNECTION` socket path used in Step 7, and there is no service account, Cloud SQL Client role, or `--add-cloudsql-instances` step.
+
+### Steps ###
+
+1. Connect your agent to Floo: add the remote MCP server at `https://api.getfloo.com/mcp` with OAuth, or with `Authorization: Bearer $FLOO_KEY` using your Floo API key. See the [Floo MCP guide](https://getfloo.com/docs/guides/mcp).
+
+2. Copy the example configuration and fill in the database and URL values from the Floo Postgres database and app your agent creates:
+
+    ```bash
+    cp floo/.env.example floo/.env
+    # Edit floo/.env: set DB_POSTGRESDB_HOST, DB_POSTGRESDB_PASSWORD,
+    # N8N_ENCRYPTION_KEY, N8N_HOST, WEBHOOK_URL and N8N_EDITOR_BASE_URL.
+    ```
+
+3. Check the configuration and print the deploy summary (no secrets are printed):
+
+    ```bash
+    ./floo/deploy.sh
+    ```
+
+4. Ask your agent to create the Floo app from this repo's `Dockerfile`, create or attach the Floo Postgres database, set every variable in `floo/.env` on the app (the password and encryption key as secrets), and deploy. Keep the same n8n settings as the Cloud Run table above: `DB_TYPE=postgresdb`, `QUEUE_HEALTH_CHECK_ACTIVE=true` and `N8N_ENDPOINT_HEALTH=health`.
+
+5. Open the app URL Floo returns, finish the n8n owner setup, and set `N8N_HOST`, `WEBHOOK_URL` and `N8N_EDITOR_BASE_URL` to that URL, then redeploy. The OAuth callback steps in Step 9 are unchanged, just use the Floo URL instead of the `run.app` URL.
+
+Updating works the same way as Option A above: redeploy the app on the newer `n8nio/n8n` image and n8n runs its Postgres migrations on startup. Back up the Floo Postgres database before major version jumps.
 
 ---
 
